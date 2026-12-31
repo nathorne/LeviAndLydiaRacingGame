@@ -60,6 +60,28 @@ export class TrackMinimap {
     strokeTrack(false, 12, '#1b2240');
     strokeTrack(false, 8, '#7a849e');
 
+    // Fairytale Tunnel highlight
+    ctx.lineWidth = 13;
+    ctx.strokeStyle = '#38a846';
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    let inTun = false;
+    for (let i = 0; i < frames.length; i += 2) {
+      const f = frames[i];
+      if (f.isTunnel) {
+        const [mx, my] = this.toMap(f.pos.x, f.pos.z);
+        if (!inTun) {
+          ctx.moveTo(mx, my);
+          inTun = true;
+        } else {
+          ctx.lineTo(mx, my);
+        }
+      } else {
+        inTun = false;
+      }
+    }
+    ctx.stroke();
+
     // Overpass bridge drawn ON TOP so crossover is unmistakable!
     strokeTrack(true, 14, '#1b2240');
     strokeTrack(true, 9, '#d99b52');

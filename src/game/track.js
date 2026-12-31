@@ -69,6 +69,39 @@ function createCheckeredTexture() {
   return tex;
 }
 
+function createTunnelInteriorTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+
+  // Warm, cheerful sunlit sandstone interior so the road is always bright and clear
+  ctx.fillStyle = '#e8d5b7';
+  ctx.fillRect(0, 0, 512, 512);
+
+  for (let row = 0; row < 16; row++) {
+    const y = row * 32;
+    const off = (row % 2) * 32;
+    for (let col = -1; col < 9; col++) {
+      const x = col * 64 + off;
+      const shade = ((row * 5 + col * 11) & 3) * 6;
+      ctx.fillStyle = `rgb(${224 - shade}, ${202 - shade}, ${168 - shade})`;
+      ctx.fillRect(x + 2, y + 2, 60, 28);
+    }
+  }
+
+  // Cheerful golden fairy-light accent stripe along the vault
+  ctx.fillStyle = 'rgba(255, 232, 125, 0.35)';
+  ctx.fillRect(0, 236, 512, 40);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 4);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 export class FairytaleTrack {
   constructor() {
     this.roadWidth = 17.5;
@@ -105,6 +138,9 @@ export class FairytaleTrack {
     this.minZ = Infinity;
     this.maxZ = -Infinity;
 
+    this.tunnelStartU = 0.22;
+    this.tunnelEndU = 0.285;
+
     for (let i = 0; i < this.sampleCount; i++) {
       const u = i / this.sampleCount;
       const pos = this.curve.getPointAt(u);
@@ -112,6 +148,7 @@ export class FairytaleTrack {
       const right = new THREE.Vector3().crossVectors(tangent, UP).normalize();
       const normal = new THREE.Vector3().crossVectors(right, tangent).normalize();
       const isBridge = pos.y > 4.2;
+      const isTunnel = u >= this.tunnelStartU && u <= this.tunnelEndU;
       if (isBridge) this.bridgeIndices.push(i);
 
       this.minX = Math.min(this.minX, pos.x);
@@ -127,6 +164,7 @@ export class FairytaleTrack {
         right,
         normal,
         isBridge,
+        isTunnel,
         curvature: 0,
       });
     }
@@ -148,6 +186,7 @@ export class FairytaleTrack {
     this.group = new THREE.Group();
     this.buildRoadMesh();
     this.buildBridgeArchitecture();
+    this.buildFairytaleTunnel();
     this.buildStartFinishLine();
   }
 
@@ -179,6 +218,7 @@ export class FairytaleTrack {
       normal,
       y: pos.y,
       isBridge: pos.y > 4.2,
+      isTunnel: f0.isTunnel || f1.isTunnel,
       curvature: f0.curvature * (1 - frac) + f1.curvature * frac,
     };
   }
@@ -426,6 +466,193 @@ export class FairytaleTrack {
     bridgeGroup.add(crest);
 
     this.group.add(bridgeGroup);
+  }
+
+  buildFairytaleTunnel() {
+    const tunnelGroup = new THREE.Group();
+    const startIdx = Math.floor(this.tunnelStartU * this.sampleCount);
+    const endIdx = Math.ceil(this.tunnelEndU * this.sampleCount);
+    const ringCount = endIdx - startIdx + 1;
+    const archSegs = 16;
+
+    const innerRx = 12.2;
+    const innerRy = 13.0;
+
+    const innerPos = [];
+    const innerUv = [];
+    const innerIdx = [];
+
+    const outerPos = [];
+    const outerIdx = [];
+
+    const portalPos = [];
+    const portalIdx = [];
+
+    for (let k = 0; k < ringCount; k++) {
+      const f = this.frames[(startIdx + k) % this.sampleCount];
+      const vFrac = k / (ringCount - 1);
+      // Grassy hill rises smoothly in the middle of the tunnel and tapers gently at both portals
+      const taper = Math.sin(vFrac * Math.PI);
+      const outerRx = 15.0 + taper * 12.5;
+      const outerRy = 14.4 + taper * 8.2;
+
+      for (let j = 0; j <= archSegs; j++) {
+        const uFrac = j / archSegs;
+        const theta = uFrac * Math.PI;
+        const c = Math.cos(theta);
+        const s = Math.sin(theta);
+
+        const ip = f.pos
+          .clone()
+          .addScaledVector(f.right, c * innerRx)
+          .add(new THREE.Vector3(0, s * innerRy - 0.6, 0));
+        innerPos.push(ip.x, ip.y, ip.z);
+        innerUv.push(uFrac, vFrac);
+
+        const op = f.pos
+          .clone()
+          .addScaledVector(f.right, c * outerRx)
+          .add(new THREE.Vector3(0, s * outerRy - 1.2, 0));
+        outerPos.push(op.x, op.y, op.z);
+      }
+
+      if (k < ringCount - 1) {
+        const stride = archSegs + 1;
+        const r0 = k * stride;
+        const r1 = (k + 1) * stride;
+        for (let j = 0; j < archSegs; j++) {
+          // Inner tunnel ceiling quads
+          innerIdx.push(r0 + j, r1 + j, r0 + j + 1);
+          innerIdx.push(r0 + j + 1, r1 + j, r1 + j + 1);
+          // Outer grassy hill shell quads
+          outerIdx.push(r0 + j, r0 + j + 1, r1 + j);
+          outerIdx.push(r0 + j + 1, r1 + j + 1, r1 + j);
+        }
+      }
+    }
+
+    // Build stone arch portal faces connecting inner & outer rings at entrance (k=0) and exit (k=ringCount-1)
+    const addPortalCap = (ringIdx, flip) => {
+      const f = this.frames[(startIdx + ringIdx) % this.sampleCount];
+      const baseVertex = portalPos.length / 3;
+      const outerRx = 15.0;
+      const outerRy = 14.4;
+
+      for (let j = 0; j <= archSegs; j++) {
+        const theta = (j / archSegs) * Math.PI;
+        const c = Math.cos(theta);
+        const s = Math.sin(theta);
+
+        const ip = f.pos
+          .clone()
+          .addScaledVector(f.right, c * innerRx)
+          .add(new THREE.Vector3(0, s * innerRy - 0.6, 0));
+        const op = f.pos
+          .clone()
+          .addScaledVector(f.right, c * outerRx)
+          .add(new THREE.Vector3(0, s * outerRy - 1.2, 0));
+
+        portalPos.push(ip.x, ip.y, ip.z, op.x, op.y, op.z);
+      }
+
+      for (let j = 0; j < archSegs; j++) {
+        const a = baseVertex + j * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        if (flip) {
+          portalIdx.push(a, c, b, b, c, d);
+        } else {
+          portalIdx.push(a, b, c, b, d, c);
+        }
+      }
+
+      // Golden keystone star crest at top of portal arch
+      const topPos = f.pos.clone().add(new THREE.Vector3(0, outerRy - 0.9, 0));
+      const crest = new THREE.Mesh(
+        new THREE.OctahedronGeometry(1.5, 0),
+        new THREE.MeshBasicMaterial({ color: 0xffe44d })
+      );
+      crest.position.copy(topPos);
+      tunnelGroup.add(crest);
+
+      // Warm glowing fairytale lanterns flanking the portal entrance
+      for (const side of [-1, 1]) {
+        const lp = f.pos.clone().addScaledVector(f.right, side * (innerRx + 1.1));
+        const post = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.32, 0.38, 4.4, 8),
+          new THREE.MeshLambertMaterial({ color: 0x7c4d2b })
+        );
+        post.position.set(lp.x, lp.y + 2.2, lp.z);
+        const bulb = new THREE.Mesh(
+          new THREE.SphereGeometry(0.75, 10, 8),
+          new THREE.MeshBasicMaterial({ color: 0xfff08a })
+        );
+        bulb.position.set(lp.x, lp.y + 4.7, lp.z);
+        tunnelGroup.add(post, bulb);
+      }
+    };
+
+    addPortalCap(0, false);
+    addPortalCap(ringCount - 1, true);
+
+    // Inner bright sandstone tunnel vault
+    const innerGeo = new THREE.BufferGeometry();
+    innerGeo.setAttribute('position', new THREE.Float32BufferAttribute(innerPos, 3));
+    innerGeo.setAttribute('uv', new THREE.Float32BufferAttribute(innerUv, 2));
+    innerGeo.setIndex(innerIdx);
+    innerGeo.computeVertexNormals();
+    const innerMat = new THREE.MeshLambertMaterial({
+      map: createTunnelInteriorTexture(),
+      emissive: 0x4d3a22,
+      emissiveIntensity: 0.45,
+      side: THREE.DoubleSide,
+    });
+    tunnelGroup.add(new THREE.Mesh(innerGeo, innerMat));
+
+    // Outer lush fairytale green hill shell
+    const outerGeo = new THREE.BufferGeometry();
+    outerGeo.setAttribute('position', new THREE.Float32BufferAttribute(outerPos, 3));
+    outerGeo.setIndex(outerIdx);
+    outerGeo.computeVertexNormals();
+    const outerMat = new THREE.MeshLambertMaterial({
+      color: 0x52c44d,
+      side: THREE.DoubleSide,
+    });
+    const outerMesh = new THREE.Mesh(outerGeo, outerMat);
+    outerMesh.castShadow = false;
+    outerMesh.receiveShadow = true;
+    tunnelGroup.add(outerMesh);
+
+    // Stone portal rims
+    const portalGeo = new THREE.BufferGeometry();
+    portalGeo.setAttribute('position', new THREE.Float32BufferAttribute(portalPos, 3));
+    portalGeo.setIndex(portalIdx);
+    portalGeo.computeVertexNormals();
+    const portalMat = new THREE.MeshLambertMaterial({
+      color: 0xd9cbb8,
+      side: THREE.DoubleSide,
+    });
+    tunnelGroup.add(new THREE.Mesh(portalGeo, portalMat));
+
+    // Hanging glowing golden fairy lanterns along the high ceiling inside the tunnel!
+    const lanternMat = new THREE.MeshBasicMaterial({ color: 0xfff078 });
+    const glowRingMat = new THREE.MeshBasicMaterial({ color: 0xffb703 });
+    for (let k = 4; k < ringCount - 3; k += 6) {
+      const f = this.frames[(startIdx + k) % this.sampleCount];
+      for (const ang of [Math.PI * 0.25, Math.PI * 0.5, Math.PI * 0.75]) {
+        const lx = Math.cos(ang) * (innerRx - 0.9);
+        const ly = Math.sin(ang) * (innerRy - 0.9);
+        const lpos = f.pos.clone().addScaledVector(f.right, lx).add(new THREE.Vector3(0, ly - 0.5, 0));
+        const orb = new THREE.Mesh(new THREE.SphereGeometry(0.55, 8, 7), lanternMat);
+        orb.position.copy(lpos);
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.7, 0.1, 6, 12), glowRingMat);
+        ring.position.copy(lpos);
+        tunnelGroup.add(orb, ring);
+      }
+    }
+
+    this.group.add(tunnelGroup);
   }
 
   buildStartFinishLine() {

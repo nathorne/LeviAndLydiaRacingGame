@@ -595,7 +595,7 @@ export class Kart {
     // Gentle auto-straighten toward curve direction so driving feels super intuitive
     this.headingOffset *= Math.max(0, 1 - dt * 1.5);
 
-    // Bridge guardrail bounce vs Meadow outer grass limit
+    // Bridge guardrail bounce, Tunnel wall guide, vs Meadow outer grass limit
     const updatedSample = this.track.sampleAtDistance(this.s);
     if (updatedSample.isBridge) {
       const railLimit = this.track.halfWidth - 1.25;
@@ -604,6 +604,15 @@ export class Kart {
         this.headingOffset = Math.min(0, this.headingOffset);
       } else if (this.lateral < -railLimit) {
         this.lateral = -railLimit;
+        this.headingOffset = Math.max(0, this.headingOffset);
+      }
+    } else if (updatedSample.isTunnel) {
+      const wallLimit = this.track.halfWidth + 1.2;
+      if (this.lateral > wallLimit) {
+        this.lateral = wallLimit;
+        this.headingOffset = Math.min(0, this.headingOffset);
+      } else if (this.lateral < -wallLimit) {
+        this.lateral = -wallLimit;
         this.headingOffset = Math.max(0, this.headingOffset);
       }
     } else {

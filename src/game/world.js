@@ -428,18 +428,26 @@ export class FairytaleWorld {
     ground.receiveShadow = true;
     this.group.add(ground);
 
-    // Gentle pastel-green rolling hills around the outer horizon
+    // Gentle pastel-green rolling hills safely around the outer horizon (never overlapping the track!)
     const hillMat1 = new THREE.MeshLambertMaterial({ color: 0x4bc250 });
     const hillMat2 = new THREE.MeshLambertMaterial({ color: 0x67d95c });
     for (let i = 0; i < 18; i++) {
       const ang = (i / 18) * Math.PI * 2;
-      const dist = 215 + (i % 3) * 35;
       const rad = 42 + (i % 4) * 14;
+      const footprint = rad * 1.25;
+      let dist = 280 + (i % 3) * 35;
+      let hx = Math.cos(ang) * dist;
+      let hz = Math.sin(ang) * dist;
+      while (this.track.isNearRoad(hx, hz, footprint + 28) && dist < 410) {
+        dist += 20;
+        hx = Math.cos(ang) * dist;
+        hz = Math.sin(ang) * dist;
+      }
       const hill = new THREE.Mesh(
         new THREE.SphereGeometry(rad, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5),
         i % 2 === 0 ? hillMat1 : hillMat2
       );
-      hill.position.set(Math.cos(ang) * dist, -2, Math.sin(ang) * dist);
+      hill.position.set(hx, -2, hz);
       hill.scale.set(1.2, 0.45 + (i % 3) * 0.14, 1.2);
       this.group.add(hill);
     }
@@ -460,10 +468,10 @@ export class FairytaleWorld {
       this.group.add(cloud);
     }
 
-    // Giant Rainbow arching over Fairytale Land
+    // Giant Rainbow arching high over Fairytale Land
     const rainbow = createRainbowArch();
-    rainbow.position.set(18, -10, -78);
-    rainbow.rotation.y = 0.28;
+    rainbow.position.set(16, -2, -138);
+    rainbow.rotation.y = 0.22;
     this.group.add(rainbow);
   }
 
@@ -535,7 +543,7 @@ export class FairytaleWorld {
     spectatorFractions.forEach((frac, idx) => {
       const s = frac * this.track.totalLength;
       const sample = this.track.sampleAtDistance(s);
-      if (sample.isBridge || sample.pos.y > 2.2) return;
+      if (sample.isBridge || sample.isTunnel || sample.pos.y > 2.2) return;
 
       for (const side of [-1, 1]) {
         if ((idx + (side > 0 ? 1 : 0)) % 2 !== 0 && idx % 3 !== 0) continue;
